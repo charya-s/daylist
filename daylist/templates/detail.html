@@ -39,12 +39,13 @@
       </details>
     </div>
 
-    <section class="steps" aria-labelledby="steps-heading">
+    <section class="steps subtask-order-container" aria-labelledby="steps-heading">
       <h2 id="steps-heading" class="sr-only">Subtasks</h2>
       {% if steps %}
+        <form class="subtask-order-form" method="post">{% csrf_token %}<input type="hidden" name="action" value="reorder-steps"><input type="hidden" name="task_id" value="{{ selected.pk }}"></form>
         <ul class="task-list step-list">
           {% for step, form in steps %}
-          <li class="step{% if step.done %} done{% endif %}">
+          <li class="step{% if step.done %} done{% endif %}" data-step-id="{{ step.pk }}" draggable="true" tabindex="0" aria-label="Rearrange subtask: {{ step.title }}" aria-description="Drag to reorder, or use the up and down arrow keys.">
             <div class="step-row">
               <form method="post">
                 {% csrf_token %}

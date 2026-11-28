@@ -222,6 +222,9 @@
         if (group) group.open = true;
         target = group?.querySelector('.task[data-task-id="' + data.get("task_id") + '"]');
       }
+      else if (action === "reorder-steps") {
+        target = document.querySelector('.step-list .step[data-step-id="' + form.dataset.movedTask + '"]');
+      }
       else if (action === "reorder-tasks") {
         target = document.querySelector('.folder-task-list .task[data-task-id="' + form.dataset.movedTask + '"]');
       }

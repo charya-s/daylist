@@ -73,6 +73,7 @@ class Task(models.Model):
 
 
 class Subtask(models.Model):
+    position = models.PositiveIntegerField(default=0)
     task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="subtasks")
     title = models.CharField(max_length=200)
     deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
@@ -80,7 +81,7 @@ class Subtask(models.Model):
     done = models.BooleanField(default=False)
 
     class Meta:
-        ordering = ["pk"]
+        ordering = ["position", "pk"]
 
 
 class TaskListTemplate(models.Model):

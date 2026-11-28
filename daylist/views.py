@@ -9,7 +9,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm, PasswordChangeForm
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Q
+from django.db.models import Count, F, Q, Max
 from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
@@ -420,10 +420,21 @@ def tasks(request, today_only=False, list_id=None, matrix=False, trash=False, co
             trash_folder(active_list)
             return redirect("all")
         elif action in {"edit", "rename-task", "move-task", "complete", "reopen", "delete", "add-step", "edit-step",
-                        "complete-step", "reopen-step", "delete-step", "reschedule", "reschedule-step", "flag", "unflag", "save-notes", "save-repeat", "set-matrix"}:
+                        "complete-step", "reopen-step", "delete-step", "reorder-steps", "reschedule", "reschedule-step", "flag", "unflag", "save-notes", "save-repeat", "set-matrix"}:
             task = get_object_or_404(visible, pk=valid_id(request.POST.get("task_id")))
             target = owned.filter(pk=task.pk)
             original_folder_id = task.task_list_id
+            if action == "reorder-steps":
+                ids = [valid_id(value) for value in request.POST.getlist("order")]
+                with transaction.atomic():
+                    steps_to_move = list(task.subtasks.select_for_update().filter(deleted_at__isnull=True))
+                    if len(ids) != len(steps_to_move) or set(ids) != {step.pk for step in steps_to_move}:
+                        return HttpResponseBadRequest("The subtasks changed. Refresh before rearranging them.")
+                    positions = {pk: index for index, pk in enumerate(ids, start=1)}
+                    for step in steps_to_move:
+                        step.position = positions[step.pk]
+                    Subtask.objects.bulk_update(steps_to_move, ["position"])
+                return back(task.pk)
             if action == "delete":
                 target.update(deleted_at=now())
                 return back(selected_id if selected_id != task.pk else None)
@@ -518,6 +529,7 @@ def tasks(request, today_only=False, list_id=None, matrix=False, trash=False, co
                 if add_subtask_form.is_valid():
                     step = add_subtask_form.save(commit=False)
                     step.task = task
+                    step.position = (task.subtasks.aggregate(last=Max("position"))["last"] or 0) + 1
                     step.save()
                     return back(task.pk)
             elif action in {"edit-step", "complete-step", "reopen-step", "delete-step"}:

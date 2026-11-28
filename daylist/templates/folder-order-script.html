@@ -4,7 +4,12 @@
   let frame;
   let suppressUntil = 0;
   const busy = () => !!document.querySelector('.workspace form[aria-busy="true"]');
-  const order = container => [...container.querySelectorAll(".folder-task-list > .task")].map(card => card.dataset.taskId);
+  const rowSelector = '.folder-task-list > .task, .step-list > .step';
+  const draggableSelector = '.folder-task-list > .task[draggable="true"], .step-list > .step[draggable="true"]';
+  const containerSelector = '.folder-order-container, .subtask-order-container';
+  const rowId = card => card.dataset.stepId || card.dataset.taskId;
+  const blocked = target => target.closest('form:not(.step-title-editor), .step-title-editor.is-editing, .schedule-menu, input, select, textarea') || target.closest('button:not(.inline-title-display)');
+  const order = container => [...container.querySelectorAll(rowSelector)].map(rowId);
   function preview(card) {
     const rect = card.getBoundingClientRect(), ghost = card.cloneNode(true);
     ghost.removeAttribute("draggable"); ghost.classList.add("matrix-drag-ghost");
@@ -16,7 +21,7 @@
     return ghost;
   }
   function restore(container, ids) {
-    const cards = new Map([...container.querySelectorAll(".task")].map(card => [card.dataset.taskId, card]));
+    const cards = new Map([...container.querySelectorAll(rowSelector)].map(card => [rowId(card), card]));
     for (const id of ids) {
       const card = cards.get(id);
       if (card) card.parentElement.append(card);
@@ -37,7 +42,7 @@
   function save(container, original, moved) {
     const ids = order(container);
     if (ids.join(",") === original.join(",")) return;
-    const form = container.querySelector(".folder-order-form");
+    const form = container.querySelector(".folder-order-form, .subtask-order-form");
     if (!form || busy()) { restore(container, original); return; }
     for (const input of form.querySelectorAll('[name="order"]')) input.remove();
     for (const id of ids) {
@@ -55,7 +60,7 @@
     form.requestSubmit(form.querySelector('[name="schedule"][value="no-date"]'));
   }
   function dropZone(target) {
-    const zone = target?.closest(".folder-date-group");
+    const zone = target?.closest(".folder-date-group, .step-list");
     if (!drag || !zone || !drag.container.contains(zone)) return null;
     if (zone === drag.group) return zone;
     return zone.dataset.group === "No date" && drag.card.querySelector('input[name="due"]').value ? zone : null;
@@ -65,7 +70,7 @@
     highlight(zone);
     if (!zone) return;
     zone.open = true;
-    const card = target.closest(".folder-task-list > .task");
+    const card = target.closest(rowSelector);
     if (zone !== drag.group || !card || card === drag.card) return;
     const rect = card.getBoundingClientRect();
     card[y < rect.y + rect.height / 2 ? "before" : "after"](drag.card);
@@ -76,18 +81,18 @@
     cleanup(!zone || clearDate);
     suppressUntil = Date.now() + 400;
     if (clearDate) unschedule(card);
-    else if (zone) save(container, original, card.dataset.taskId);
+    else if (zone) save(container, original, rowId(card));
   }
   function start(card, extra = {}) {
-    const container = card.closest(".folder-order-container");
-    drag = { card, container, group: card.closest(".folder-date-group"), original: order(container), ...extra };
+    const container = card.closest(containerSelector);
+    drag = { card, container, group: card.closest(".folder-date-group, .step-list"), original: order(container), ...extra };
   }
   document.addEventListener("dragstart", event => {
-    const card = event.target.closest(".folder-task-list .task[draggable=true]");
+    const card = event.target.closest(draggableSelector);
     if (!card) return;
-    if (busy() || event.target.closest("form, .schedule-menu, input, select, textarea") || drag?.id) { event.preventDefault(); return; }
+    if (busy() || blocked(event.target) || drag?.id) { event.preventDefault(); return; }
     start(card); window.getSelection()?.removeAllRanges();
-    event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", card.dataset.taskId);
+    event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", rowId(card));
     const rect = card.getBoundingClientRect(), ghost = preview(card);
     drag.ghost = ghost;
     event.dataTransfer.setDragImage(ghost, Math.max(0, event.clientX - rect.x), Math.max(0, event.clientY - rect.y));
@@ -105,12 +110,12 @@
   document.addEventListener("dragend", () => cleanup(true));
   document.addEventListener("keydown", event => {
     const handle = event.target;
-    if (!handle.matches('.folder-task-list > .task[draggable="true"]') || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+    if (!handle.matches(draggableSelector) || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
     event.preventDefault(); if (busy()) return;
-    const card = handle.closest(".task"), container = card.closest(".folder-order-container"), original = order(container);
+    const card = handle.closest(rowSelector), container = card.closest(containerSelector), original = order(container);
     if (event.key === "ArrowUp") card.previousElementSibling?.before(card);
     else card.nextElementSibling?.after(card);
-    save(container, original, card.dataset.taskId);
+    save(container, original, rowId(card));
   });
   function follow() {
     if (!drag?.active) return;
@@ -120,8 +125,8 @@
     frame = requestAnimationFrame(follow);
   }
   document.addEventListener("touchstart", event => {
-    const card = event.target.closest('.folder-task-list > .task[draggable="true"]');
-    if (!card || event.touches.length !== 1 || busy() || event.target.closest("form, button, input, textarea, select, .schedule-menu")) return;
+    const card = event.target.closest(draggableSelector);
+    if (!card || event.touches.length !== 1 || busy() || blocked(event.target)) return;
     const touch = event.touches[0];
     start(card, { id: "touch", touch: true, startX: touch.clientX, startY: touch.clientY, x: touch.clientX, y: touch.clientY });
     drag.hold = setTimeout(() => {
@@ -151,7 +156,7 @@
   document.addEventListener("touchcancel", () => { if (drag?.touch) cleanup(true); });
   document.addEventListener("contextmenu", event => { if (drag?.touch) event.preventDefault(); });
   document.addEventListener("click", event => {
-    if (Date.now() < suppressUntil && event.target.closest(".folder-order-container")) { event.preventDefault(); event.stopPropagation(); }
+    if (Date.now() < suppressUntil && event.target.closest(containerSelector)) { event.preventDefault(); event.stopPropagation(); }
   }, true);
   document.addEventListener("daylist:ready", () => cleanup());
 })();
