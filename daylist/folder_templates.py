@@ -39,14 +39,16 @@ def task_snapshot(task):
 
 
 @transaction.atomic
-def instantiate_task_template(owner, template, folder=None, due=None):
+def instantiate_task_template(owner, template, folder=None, due=None, *, kanban_status=None):
     if template.owner_id != owner.pk or template.kind != TaskListTemplate.Kind.TASK or len(template.tasks) != 1:
         raise ValueError("Choose one of your task templates.")
     if folder and folder.owner_id != owner.pk:
         raise ValueError("Choose one of your folders.")
     item = template.tasks[0]
     task = Task.objects.create(owner=owner, task_list=folder, title=item["title"],
-                               notes=item.get("notes", ""), flagged=item.get("flagged", False), due=due)
+                               notes=item.get("notes", ""), flagged=item.get("flagged", False), due=due,
+                               done=kanban_status == Task.KanbanStatus.DONE,
+                               in_progress=kanban_status == Task.KanbanStatus.DOING)
     Subtask.objects.bulk_create([Subtask(task=task, title=title) for title in item.get("subtasks", [])])
     return task
 

@@ -1,0 +1,12 @@
+{% with kind=kanban|yesno:"column,quadrant" %}
+<form class="board-title-editor{% if column.title_form.errors %} is-editing{% endif %}" method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="rename-{{ kind }}">
+  <input type="hidden" name="{{ kind }}" value="{{ column.key }}">
+  <h2 id="column-{{ column.key }}"><button class="board-title" type="button" hidden title="Rename {{ kind }}" aria-label="Rename {{ column.title }}">{{ column.title }}</button></h2>
+  <label class="sr-only" for="{{ column.title_form.name.id_for_label }}">{{ kind|capfirst }} name</label>
+  <input class="board-title-input" id="{{ column.title_form.name.id_for_label }}" name="{{ column.title_form.name.html_name }}" value="{{ column.title_form.name.value|default_if_none:'' }}" data-original="{{ column.title }}" maxlength="80" required {% if column.title_form.errors %}aria-invalid="true"{% endif %}>
+  <div class="title-errors">{{ column.title_form.name.errors }}</div>
+  <noscript><button class="quiet">Save {{ kind }} name</button></noscript>
+</form>
+{% endwith %}

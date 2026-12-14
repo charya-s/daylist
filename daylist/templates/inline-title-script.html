@@ -4,8 +4,10 @@
     for (const form of document.querySelectorAll(".inline-title-editor")) {
       const button = form.querySelector(".inline-title-display");
       const input = form.querySelector(".inline-title-input");
+      const row = form.closest(".step-list > .step");
       let saving = false;
       function edit() {
+        if (row) row.draggable = false;
         form.classList.add("is-editing");
         button.hidden = true;
         input.hidden = false;
@@ -13,6 +15,7 @@
         input.select();
       }
       function cancel() {
+        if (row) row.draggable = true;
         input.value = input.dataset.original;
         input.hidden = true;
         button.hidden = false;
@@ -21,6 +24,8 @@
         form.classList.remove("is-editing");
       }
       button.addEventListener("click", edit);
+      // Draft restoration also dispatches input when it reopens an editor.
+      if (row) input.addEventListener("input", () => { row.draggable = false; });
       input.addEventListener("keydown", event => {
         if (event.isComposing) return;
         if (event.key === "Escape") {

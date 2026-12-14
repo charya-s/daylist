@@ -16,8 +16,9 @@ from django.urls import path, reverse
 from django.utils.timezone import localdate, now
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
+from django.views.generic import TemplateView
 
-from .models import Subtask, Task, TaskList, TaskListTemplate, MatrixHeading
+from .models import KanbanHeading, MatrixHeading, Subtask, Task, TaskList, TaskListTemplate
 from .folder_templates import TemplateForm, TemplateTasks, folder_snapshot, editor_initial, instantiate_template, TaskTemplateTasks, task_snapshot, instantiate_task_template
 from .planner import month_dates, calendar_context
 from .recurrence import complete_task
@@ -39,10 +40,13 @@ class DateInput(forms.DateInput):
 
 
 class QuickTaskForm(forms.ModelForm):
+    def __init__(self, *args, column=None, **kwargs):
+        super().__init__(*args, auto_id=f"quick-{column}-%s" if column else "quick-%s", **kwargs)
+
     class Meta:
         model = Task
         fields = ["title", "due"]
-        widgets = {"due": forms.HiddenInput(attrs={"id": "quick-due"})}
+        widgets = {"due": forms.HiddenInput}
 
 
 class NotesForm(forms.ModelForm):
@@ -79,7 +83,7 @@ class FolderForm(TaskForm):
         fields = ["task_list"]
 
 
-class MatrixTitleForm(forms.Form):
+class BoardTitleForm(forms.Form):
     name = forms.CharField(max_length=80)
 
 
@@ -118,6 +122,13 @@ class FolderColorForm(forms.ModelForm):
         widgets = {"color": forms.RadioSelect}
 
 
+class FolderLayoutForm(forms.ModelForm):
+    class Meta:
+        model = TaskList
+        fields = ["layout"]
+        labels = {"layout": "Folder view"}
+
+
 class ListForm(forms.ModelForm):
     class Meta:
         model = TaskList
@@ -128,9 +139,11 @@ class NewFolderForm(ListForm):
     template = forms.ModelChoiceField(queryset=TaskListTemplate.objects.none(), required=False, empty_label="Blank folder")
     color = forms.ChoiceField(choices=TaskList.Color.choices, required=False,
                               initial=TaskList.Color.DEFAULT, widget=forms.RadioSelect)
+    layout = forms.ChoiceField(choices=TaskList.Layout.choices, required=False,
+                               initial=TaskList.Layout.LIST, label="Folder view")
 
     class Meta(ListForm.Meta):
-        fields = ["name", "color"]
+        fields = ["name", "color", "layout"]
 
     def __init__(self, *args, templates=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -139,6 +152,9 @@ class NewFolderForm(ListForm):
 
     def clean_color(self):
         return self.cleaned_data["color"] or TaskList.Color.DEFAULT
+
+    def clean_layout(self):
+        return self.cleaned_data["layout"] or TaskList.Layout.LIST
 
 
 
@@ -264,6 +280,7 @@ def tasks(request, today_only=False, list_id=None, matrix=False, trash=False, co
     trashed_folders = all_lists.filter(deleted_at__isnull=False)
     trash_count = all_owned.filter(deleted_at__isnull=False).count() + trashed_steps.count() + trashed_folders.count()
     active_list = get_object_or_404(lists, pk=list_id) if list_id else None
+    kanban = active_list is not None and active_list.layout == TaskList.Layout.KANBAN
     query = request.GET.get("q", "").strip()[:200]
     matrix_folder = request.GET.get("folder", "") if matrix or calendar_view else ""
     scoped_list = active_list
@@ -272,7 +289,9 @@ def tasks(request, today_only=False, list_id=None, matrix=False, trash=False, co
     except ValueError:
         return HttpResponseBadRequest("Choose a valid calendar month.")
     visible = all_owned.filter(deleted_at__isnull=False) if trash else owned.filter(done=completed)
-    if calendar_view:
+    if kanban:
+        visible = owned
+    elif calendar_view:
         visible = owned.filter(due__gte=month, due__lte=month.replace(day=monthrange(month.year, month.month)[1]))
     if (matrix or calendar_view) and matrix_folder:
         if matrix_folder == "none":
@@ -308,13 +327,15 @@ def tasks(request, today_only=False, list_id=None, matrix=False, trash=False, co
     add_list_form = NewFolderForm(prefix="new-list", templates=folder_templates)
     rename_form = ListForm(instance=active_list, prefix="rename") if active_list else None
     color_form = FolderColorForm(instance=active_list, prefix="folder-color") if active_list else None
+    layout_form = FolderLayoutForm(instance=active_list) if active_list else None
     title_form = folder_form = None
     notes_form = repeat_form = matrix_form = None
     add_subtask_form = SubtaskForm(prefix="new-step")
     subtask_form = None
     edited_subtask_id = None
-    quadrant_title_form = None
-    editing_quadrant = None
+    heading_form = None
+    editing_heading = None
+    creation_column = None
 
     def back(task_id=None):
         if task_id and not visible.filter(pk=task_id).exists():
@@ -348,16 +369,25 @@ def tasks(request, today_only=False, list_id=None, matrix=False, trash=False, co
                 return HttpResponseBadRequest("Unknown Trash action.")
             return redirect(view_url)
         elif action == "rename-quadrant":
-            editing_quadrant = request.POST.get("quadrant", "")
-            if not matrix or editing_quadrant not in {key for key, label in Task.MatrixQuadrant.choices if key}:
+            editing_heading = request.POST.get("quadrant", "")
+            if not matrix or not editing_heading or editing_heading not in Task.MatrixQuadrant.values:
                 return HttpResponseBadRequest("Choose a matrix quadrant.")
-            quadrant_title_form = MatrixTitleForm(request.POST, prefix="quadrant-" + editing_quadrant)
-            if quadrant_title_form.is_valid():
-                MatrixHeading.objects.update_or_create(owner=request.user, quadrant=editing_quadrant,
-                                                      defaults={"name": quadrant_title_form.cleaned_data["name"]})
+            heading_form = BoardTitleForm(request.POST, prefix="quadrant-" + editing_heading)
+            if heading_form.is_valid():
+                MatrixHeading.objects.update_or_create(owner=request.user, quadrant=editing_heading,
+                                                      defaults={"name": heading_form.cleaned_data["name"]})
+                return back(selected_id)
+        elif action == "rename-column":
+            editing_heading = request.POST.get("column", "")
+            if not kanban or editing_heading not in Task.KanbanStatus.values:
+                return HttpResponseBadRequest("Choose a column on the Kanban board.")
+            heading_form = BoardTitleForm(request.POST, prefix="column-" + editing_heading)
+            if heading_form.is_valid():
+                KanbanHeading.objects.update_or_create(folder=active_list, column=editing_heading,
+                                                       defaults={"name": heading_form.cleaned_data["name"]})
                 return back(selected_id)
         elif action == "reorder-tasks":
-            if query or matrix or calendar_view or completed:
+            if query or matrix or kanban or calendar_view or completed:
                 return HttpResponseBadRequest("Open All, Today, or a folder without a search to rearrange tasks.")
             ids = [valid_id(value) for value in request.POST.getlist("order")]
             with transaction.atomic():
@@ -370,26 +400,45 @@ def tasks(request, today_only=False, list_id=None, matrix=False, trash=False, co
                     setattr(task, position_field, positions[task.pk])
                 Task.objects.bulk_update(reorderable, [position_field])
             return back(selected_id)
-        elif action == "add-task-template":
-            if completed or calendar_view:
-                return HttpResponseBadRequest("Open a task list to use a task template.")
-            preset = get_object_or_404(task_templates, pk=valid_id(request.POST.get("task_template")))
-            task = instantiate_task_template(request.user, preset, scoped_list, due=today if today_only else None)
-            return back(task.pk)
-        elif action == "add":
-            quick_form = QuickTaskForm(request.POST)
+        elif action in {"add", "add-task-template"}:
+            creation_column = request.POST.get("column")
+            if creation_column is not None and (not kanban or creation_column not in Task.KanbanStatus.values):
+                return HttpResponseBadRequest("Choose a column on the Kanban board.")
+            if kanban and creation_column is None:
+                creation_column = Task.KanbanStatus.TODO
+            if action == "add-task-template":
+                if completed or calendar_view:
+                    return HttpResponseBadRequest("Open a task list to use a task template.")
+                preset = get_object_or_404(task_templates, pk=valid_id(request.POST.get("task_template")))
+                task = instantiate_task_template(request.user, preset, scoped_list, due=today if today_only else None,
+                                                 kanban_status=creation_column)
+                return back(selected_id if kanban else task.pk)
+            quick_form = QuickTaskForm(request.POST, column=creation_column)
             if quick_form.is_valid():
                 task = quick_form.save(commit=False)
                 task.owner = request.user
                 task.task_list = scoped_list
+                task.done = creation_column == Task.KanbanStatus.DONE
+                task.in_progress = creation_column == Task.KanbanStatus.DOING
                 task.save()
-                return back(task.pk if visible.filter(pk=task.pk).exists() else None)
+                return back(selected_id if kanban else task.pk)
         elif action == "color-list":
             if not active_list:
                 raise Http404
             color_form = FolderColorForm(request.POST, instance=active_list, prefix="folder-color")
             if color_form.is_valid():
-                color_form.save()
+                lists.filter(pk=active_list.pk).update(color=color_form.cleaned_data["color"])
+                return back(selected_id)
+            active_list.refresh_from_db()
+        elif action == "layout-list":
+            if not active_list:
+                raise Http404
+            layout_form = FolderLayoutForm(request.POST, instance=active_list)
+            if layout_form.is_valid():
+                layout = layout_form.cleaned_data["layout"]
+                lists.filter(pk=active_list.pk).update(layout=layout)
+                if layout == TaskList.Layout.LIST and selected and selected.done:
+                    return back()
                 return back(selected_id)
             active_list.refresh_from_db()
         elif action in {"add-list", "rename-list"}:
@@ -404,7 +453,7 @@ def tasks(request, today_only=False, list_id=None, matrix=False, trash=False, co
                 item.owner = request.user
                 try:
                     with transaction.atomic():
-                        item.save()
+                        item.save(update_fields=["name"] if action == "rename-list" else None)
                         if action == "add-list" and form.cleaned_data.get("template"):
                             instantiate_template(item, form.cleaned_data["template"])
                 except IntegrityError:
@@ -420,10 +469,19 @@ def tasks(request, today_only=False, list_id=None, matrix=False, trash=False, co
             trash_folder(active_list)
             return redirect("all")
         elif action in {"edit", "rename-task", "move-task", "complete", "reopen", "delete", "add-step", "edit-step",
-                        "complete-step", "reopen-step", "delete-step", "reorder-steps", "reschedule", "reschedule-step", "flag", "unflag", "save-notes", "save-repeat", "set-matrix"}:
+                        "complete-step", "reopen-step", "delete-step", "reorder-steps", "reschedule", "reschedule-step", "flag", "unflag", "save-notes", "save-repeat", "set-matrix", "set-kanban"}:
             task = get_object_or_404(visible, pk=valid_id(request.POST.get("task_id")))
             target = owned.filter(pk=task.pk)
             original_folder_id = task.task_list_id
+            if action == "set-kanban":
+                status = request.POST.get("kanban_status")
+                if not kanban or status not in Task.KanbanStatus.values:
+                    return HttpResponseBadRequest("Choose a column on the Kanban board.")
+                if status == Task.KanbanStatus.DONE:
+                    action = "complete"
+                else:
+                    target.filter(task_list=active_list).update(done=False, in_progress=status == Task.KanbanStatus.DOING)
+                    return back(selected_id)
             if action == "reorder-steps":
                 ids = [valid_id(value) for value in request.POST.getlist("order")]
                 with transaction.atomic():
@@ -565,7 +623,7 @@ def tasks(request, today_only=False, list_id=None, matrix=False, trash=False, co
                   SubtaskTitleForm(instance=step, prefix=f"step-{step.pk}"))
                  for step in selected.subtasks.filter(deleted_at__isnull=True)]
 
-    can_reorder = not (query or matrix or calendar_view or completed or trash)
+    can_reorder = not (query or matrix or kanban or calendar_view or completed or trash)
     ordering = ("position", "-pk") if active_list else ("today_position", "-pk") if today_only else ("all_position", "-pk") if can_reorder else ("done", F("due").asc(nulls_last=True), "-pk")
     ordered = list(visible.select_related("task_list").annotate(
         step_count=Count("subtasks", filter=Q(subtasks__deleted_at__isnull=True)),
@@ -580,8 +638,9 @@ def tasks(request, today_only=False, list_id=None, matrix=False, trash=False, co
     custom_titles = dict(MatrixHeading.objects.filter(owner=request.user).values_list("quadrant", "name")) if matrix else {}
     for quadrant in quadrants:
         quadrant["title"] = custom_titles.get(quadrant["key"], quadrant["title"])
-        quadrant["title_form"] = quadrant_title_form if editing_quadrant == quadrant["key"] else MatrixTitleForm(initial={"name": quadrant["title"]}, prefix="quadrant-" + quadrant["key"])
+        quadrant["title_form"] = heading_form if editing_heading == quadrant["key"] else BoardTitleForm(initial={"name": quadrant["title"]}, prefix="quadrant-" + quadrant["key"])
     matrix_choices = [("", Task.MatrixQuadrant.AUTO.label)] + [(quadrant["key"], quadrant["title"]) for quadrant in quadrants]
+    board_columns, board_choices = quadrants, matrix_choices
     if matrix_form is not None and matrix:
         matrix_form.fields["matrix_quadrant"].choices = matrix_choices
     if matrix:
@@ -591,6 +650,20 @@ def tasks(request, today_only=False, list_id=None, matrix=False, trash=False, co
                 index = (0 if task.flagged else 2) + (0 if urgent else 1)
                 chosen = next((quadrant for quadrant in quadrants if quadrant["key"] == task.matrix_quadrant), quadrants[index])
                 chosen["tasks"].append(task)
+    elif kanban:
+        custom_names = dict(active_list.kanban_headings.values_list("column", "name"))
+        columns = {}
+        for key, label in Task.KanbanStatus.choices:
+            name = custom_names.get(key, label)
+            columns[key] = {
+                "key": key, "title": name, "tasks": [],
+                "title_form": heading_form if editing_heading == key else BoardTitleForm(initial={"name": name}, prefix="column-" + key),
+                "quick_form": quick_form if creation_column == key else QuickTaskForm(column=key),
+            }
+        for task in ordered:
+            columns[task.kanban_status]["tasks"].append(task)
+        board_columns = list(columns.values())
+        board_choices = [(column["key"], column["title"]) for column in board_columns]
     if trash and query:
         trashed_folders = trashed_folders.filter(name__icontains=query)
         trashed_steps = trashed_steps.filter(Q(title__icontains=query) | Q(task__title__icontains=query))
@@ -604,11 +677,12 @@ def tasks(request, today_only=False, list_id=None, matrix=False, trash=False, co
         "folder_templates": folder_templates, "task_templates": task_templates,
         "folder_groups": group_tasks(ordered, today, include_no_date=True) if active_list else [],
         "view_url": view_url, "view_path": view_path, "task_separator": "&" if filters else "?",
-        "query": query, "clear_url": clear_url, "matrix": matrix, "trash": trash, "completed": completed,
+        "query": query, "clear_url": clear_url, "matrix": matrix, "kanban": kanban, "trash": trash, "completed": completed,
         "completed_count": owned.filter(done=True).count(),
         "trash_count": trash_count, "trash_tasks": trash_tasks, "trash_folders": trash_folders,
         "trash_steps": trash_steps, "trash_items_count": len(trash_tasks) + len(trash_folders) + len(trash_steps), "matrix_folder": matrix_folder,
-        "quadrants": quadrants, "matrix_choices": matrix_choices, "matrix_form": matrix_form, "result_count": sum(not task.done for task in ordered) if matrix else len(ordered),
+        "quadrants": quadrants, "board_columns": board_columns, "board_choices": board_choices,
+        "matrix_choices": matrix_choices, "matrix_form": matrix_form, "result_count": sum(not task.done for task in ordered) if matrix else len(ordered),
         "active_list": active_list, "today_only": today_only,
         "view_title": "Trash" if trash else "Completed" if completed else "Calendar" if calendar_view else "Matrix" if matrix else active_list.name if active_list else "Today" if today_only else "All tasks",
         "today": today, "quick_dates": quick_dates, "next_week": quick_dates["next-week"], "selected": selected, "groups": group_tasks(ordered, today, include_no_date=bool(can_reorder and not today_only and ordered)),
@@ -617,7 +691,7 @@ def tasks(request, today_only=False, list_id=None, matrix=False, trash=False, co
         "today_count": owned.filter(due=today, done=False).count(),
         "view_count": sum(not task.done for task in ordered),
         "quick_form": quick_form, "title_form": title_form, "folder_form": folder_form, "notes_form": notes_form,
-        "add_list_form": add_list_form, "rename_form": rename_form, "repeat_form": repeat_form, "color_form": color_form,
+        "add_list_form": add_list_form, "rename_form": rename_form, "repeat_form": repeat_form, "color_form": color_form, "layout_form": layout_form,
         "steps": steps, "done_steps": sum(step.done for step, _ in steps),
         "add_subtask_form": add_subtask_form,
     }, status=400 if request.method == "POST" else 200)
@@ -699,6 +773,7 @@ def template_editor(request, template_id=None):
 
 urlpatterns = [
     path("", tasks, name="all"),
+    path("favicon.svg", TemplateView.as_view(template_name="favicon.svg", content_type="image/svg+xml"), name="favicon"),
     path("templates/", template_list, name="templates"),
     path("templates/new/", template_editor, name="new-template"),
     path("templates/<int:template_id>/", template_editor, name="edit-template"),

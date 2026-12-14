@@ -12,7 +12,7 @@
   const order = container => [...container.querySelectorAll(rowSelector)].map(rowId);
   function preview(card) {
     const rect = card.getBoundingClientRect(), ghost = card.cloneNode(true);
-    ghost.removeAttribute("draggable"); ghost.classList.add("matrix-drag-ghost");
+    ghost.removeAttribute("draggable"); ghost.classList.add("task-drag-ghost");
     ghost.inert = true; ghost.setAttribute("aria-hidden", "true");
     Object.assign(ghost.style, { width: rect.width + "px", height: rect.height + "px", left: rect.left + "px", top: rect.top + "px" });
     for (const node of ghost.querySelectorAll("[id]")) node.removeAttribute("id");

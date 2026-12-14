@@ -10,6 +10,9 @@
     <input type="text" name="{{ add_list_form.name.html_name }}" id="{{ add_list_form.name.id_for_label }}"
            maxlength="80" required autofocus placeholder="e.g. Personal" value="{{ add_list_form.name.value|default_if_none:'' }}">
     {{ add_list_form.name.errors }}
+    {{ add_list_form.layout.label_tag }}
+    {{ add_list_form.layout }}
+    {{ add_list_form.layout.errors }}
     <label class="sr-only" for="{{ add_list_form.template.id_for_label }}">Start from</label>
     <div class="folder-template-select">
     <select id="{{ add_list_form.template.id_for_label }}" name="{{ add_list_form.template.html_name }}">

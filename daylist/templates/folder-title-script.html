@@ -1,9 +1,9 @@
 <script>
 (() => {
   function init() {
-    for (const form of document.querySelectorAll(".folder-title-editor, .matrix-title-editor")) {
-    const button = form.querySelector(".folder-title, .matrix-title");
-    const input = form.querySelector(".folder-title-input, .matrix-title-input");
+    for (const form of document.querySelectorAll(".folder-title-editor, .board-title-editor")) {
+    const button = form.querySelector(".folder-title, .board-title");
+    const input = form.querySelector(".folder-title-input, .board-title-input");
     const errors = form.querySelector(".title-errors");
     let saving = false;
     function edit() {

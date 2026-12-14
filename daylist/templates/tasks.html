@@ -2,7 +2,7 @@
 {% block title %}{{ view_title }} · Daylist{% endblock %}
 {% block header %}{% endblock %}
 {% block content %}
-<div class="workspace{% if matrix %} matrix-view{% endif %}{% if calendar_view %} calendar-view{% endif %}{% if trash %} trash-view{% endif %}{% if selected %} has-selection{% endif %}{% if templates_active %} template-view{% endif %}{% if editing_template %} template-editing{% endif %}">
+<div class="workspace{% if matrix or kanban %} board-view{% endif %}{% if calendar_view %} calendar-view{% endif %}{% if trash %} trash-view{% endif %}{% if selected %} has-selection{% endif %}{% if templates_active %} template-view{% endif %}{% if editing_template %} template-editing{% endif %}">
   <aside class="sidebar">
     <a href="{% url 'all' %}" class="brand"><span class="brand-mark"><svg><use href="#icon-check"/></svg></span>Daylist</a>
     <nav aria-label="Task views">
@@ -15,7 +15,7 @@
         <button type="button" class="icon-button" id="add-folder" aria-label="Add folder" aria-haspopup="dialog" aria-controls="folder-dialog"><svg aria-hidden="true"><use href="#icon-plus"/></svg></button>
       </div>
       {% for item in lists %}
-        <a href="{% url 'task-list' item.pk %}" {% if item.pk == active_list.pk %}aria-current="page"{% endif %}><svg class="folder-color" data-color="{{ item.color }}" aria-hidden="true"><use href="#icon-list"/></svg><span class="list-name">{{ item.name }}</span><span class="nav-count">{{ item.open_count }}</span></a>
+        <a href="{% url 'task-list' item.pk %}" {% if item.pk == active_list.pk %}aria-current="page"{% endif %}><svg class="folder-color" data-color="{{ item.color }}" aria-hidden="true"><use href="{% if item.layout == 'kanban' %}#icon-kanban{% else %}#icon-list{% endif %}"/></svg><span class="list-name">{{ item.name }}</span><span class="nav-count">{{ item.open_count }}</span></a>
       {% empty %}
         <p class="sidebar-hint">Create a folder to group your tasks.</p>
       {% endfor %}
@@ -79,9 +79,16 @@
         {% endif %}
       </form>
       {% if rename_form %}
-        <details class="list-menu" data-dismiss-outside {% if color_form.errors %}open{% endif %}>
+        <details class="list-menu" data-dismiss-outside {% if color_form.errors or layout_form.errors %}open{% endif %}>
           <summary class="icon-button" aria-label="Manage folder" title="Manage folder"><svg><use href="#icon-settings"/></svg></summary>
           <div class="menu-panel">
+            <form class="folder-layout-form" method="post">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="layout-list">
+              {{ layout_form.layout.label_tag }}
+              <div>{{ layout_form.layout }} <button class="quiet" type="submit">Save</button></div>
+              {{ layout_form.layout.errors }}
+            </form>
             <form class="folder-color-form" method="post">
               {% csrf_token %}
               {% include "folder-colors.html" with color_field=color_form.color %}
@@ -101,36 +108,17 @@
     {% elif calendar_view %}
       {% include "deadline-calendar.html" %}
     {% else %}
-    {% if not completed %}
-    <div class="quick-add-row">
-    <form class="quick-add" method="post" data-today="{{ quick_dates.today|date:'Y-m-d' }}" data-tomorrow="{{ quick_dates.tomorrow|date:'Y-m-d' }}" data-next-week="{{ next_week|date:'Y-m-d' }}">
-      {% csrf_token %}
-      <div class="quick-fields">
-        <button class="composer-submit" aria-label="Add task"><svg aria-hidden="true"><use href="#icon-plus"/></svg></button>
-        <label class="sr-only" for="quick-title">New task</label>
-        <input id="quick-title" name="title" placeholder="Add a task…" maxlength="200" required value="{{ quick_form.title.value|default_if_none:'' }}">
-        <input type="hidden" name="action" value="add">
-        {{ quick_form.due }}
-      </div>
-      <div class="suggestion-row" hidden>
-        <button type="button" class="date-suggestion"><span></span> <span aria-hidden="true">×</span></button>
-      </div>
-      {{ quick_form.errors }}
-    </form>
-    {% if task_templates %}<details class="quick-task-templates" data-dismiss-outside><summary class="icon-button" aria-label="Use a task template" title="Task templates"><svg><use href="#icon-list"/></svg></summary><div class="menu-panel task-template-options">
-      {% for preset in task_templates %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="add-task-template"><input type="hidden" name="task_template" value="{{ preset.pk }}"><button type="submit" class="folder-option">{{ preset.name }}</button></form>{% endfor %}
-    </div></details>{% endif %}
-    </div>
-    {% endif %}
-    {% if matrix %}
-      <p class="matrix-hint">Tasks start sorted by flag and due date. Drag cards between quadrants to choose your own placement, or use the card’s Move menu. Choose Automatic to reset.</p>
-      <div class="matrix-grid">
-        {% for quadrant in quadrants %}
-          <section class="matrix-quadrant" data-quadrant="{{ quadrant.key }}" aria-labelledby="quadrant-{{ quadrant.key }}">
-            <header>{% include "matrix-title.html" %}<span class="group-count">{{ quadrant.tasks|length }}</span></header>
+    {% if not completed and not kanban %}{% include "quick-add.html" %}{% endif %}
+    {% if matrix or kanban %}
+      {% if matrix %}<p class="matrix-hint">Tasks start sorted by flag and due date. Drag cards between quadrants to choose your own placement, or use the card’s Move menu. Choose Automatic to reset.</p>{% endif %}
+      <div class="task-board {% if matrix %}matrix-grid{% else %}kanban-grid{% endif %}">
+        {% for column in board_columns %}
+          <section class="board-column" data-column="{{ column.key }}" aria-labelledby="column-{{ column.key }}">
+            <header>{% include "board-title.html" %}<span class="group-count">{{ column.tasks|length }}</span></header>
             <ul class="task-list">
-              {% for task in quadrant.tasks %}{% include "task.html" %}{% empty %}<li class="quadrant-empty">{% if query %}No matching tasks{% else %}No tasks here{% endif %}</li>{% endfor %}
+              {% for task in column.tasks %}{% include "task.html" %}{% empty %}{% if query or matrix %}<li class="board-empty">{% if query %}No matching tasks{% else %}No tasks here{% endif %}</li>{% endif %}{% endfor %}
             </ul>
+            {% if kanban %}{% include "quick-add.html" with quick_form=column.quick_form %}{% endif %}
           </section>
         {% endfor %}
       </div>
@@ -182,4 +170,4 @@
 {% include "folder-dialog.html" %}
 {% endblock %}
 
-{% block scripts %}{% include "folder-title-script.html" %}{% include "folder-dialog-script.html" %}{% include 'quick-date.html' %}{% include 'calendar.html' %}{% include 'folder-picker-script.html' %}{% include 'inline-title-script.html' %}{% include 'workspace-script.html' %}{% include 'matrix-script.html' %}{% include 'folder-order-script.html' %}{% include 'template-editor-script.html' %}{% endblock %}
+{% block scripts %}{% include "folder-title-script.html" %}{% include "folder-dialog-script.html" %}{% include 'quick-date.html' %}{% include 'calendar.html' %}{% include 'folder-picker-script.html' %}{% include 'inline-title-script.html' %}{% include 'workspace-script.html' %}{% include 'board-script.html' %}{% include 'folder-order-script.html' %}{% include 'template-editor-script.html' %}{% endblock %}

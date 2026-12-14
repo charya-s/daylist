@@ -5,16 +5,16 @@
   let pointer;
   let frame;
   let suppressClickUntil = 0;
-  function highlight(quadrant) {
-    for (const zone of document.querySelectorAll(".matrix-quadrant")) {
-      zone.classList.toggle("is-drop-target", zone === quadrant);
+  function highlight(column) {
+    for (const zone of document.querySelectorAll(".board-column")) {
+      zone.classList.toggle("is-drop-target", zone === column);
     }
   }
   function cardPreview(card) {
     const rect = card.getBoundingClientRect();
     const ghost = card.cloneNode(true);
     ghost.classList.remove("is-dragging");
-    ghost.classList.add("matrix-drag-ghost");
+    ghost.classList.add("task-drag-ghost");
     ghost.removeAttribute("draggable");
     ghost.setAttribute("aria-hidden", "true");
     ghost.inert = true;
@@ -41,15 +41,15 @@
     cancelAnimationFrame(frame);
     highlight(null);
   }
-  function move(card, quadrant) {
-    if (!quadrant || card.closest(".matrix-quadrant") === quadrant || !card.isConnected) return;
-    const form = card.querySelector(".matrix-placement-form");
-    form.elements.matrix_quadrant.value = quadrant.dataset.quadrant;
+  function move(card, column) {
+    if (!column || card.closest(".board-column") === column || !card.isConnected) return;
+    const form = card.querySelector(".board-placement-form");
+    form.querySelector("select").value = column.dataset.column;
     form.requestSubmit();
   }
   function busy() { return !!document.querySelector('.workspace form[aria-busy="true"]'); }
   document.addEventListener("dragstart", event => {
-    const card = event.target.closest(".matrix-grid .task");
+    const card = event.target.closest(".task-board .task");
     if (!card) return;
     if (busy() || pointer?.active || event.target.closest("input, select, textarea, form, .schedule-menu")) {
       event.preventDefault();
@@ -75,9 +75,9 @@
   });
   document.addEventListener("dragover", event => {
     if (!nativeCard) return;
-    const quadrant = event.target.closest(".matrix-quadrant");
-    highlight(quadrant);
-    if (quadrant) {
+    const column = event.target.closest(".board-column");
+    highlight(column);
+    if (column) {
       event.preventDefault();
       event.dataTransfer.dropEffect = "move";
     }
@@ -86,16 +86,16 @@
     if (!nativeCard) return;
     event.preventDefault();
     const card = nativeCard;
-    const quadrant = event.target.closest(".matrix-quadrant");
+    const column = event.target.closest(".board-column");
     cleanup();
     suppressClickUntil = Date.now() + 400;
-    move(card, quadrant);
+    move(card, column);
   });
   document.addEventListener("dragend", cleanup);
   // Touch devices use the grip so dragging does not interfere with scrolling
   // the rest of a card. Tapping the grip opens the same keyboard-friendly menu.
   document.addEventListener("pointerdown", event => {
-    const handle = event.target.closest(".matrix-drag-handle");
+    const handle = event.target.closest(".board-drag-handle");
     if (!handle || event.pointerType !== "touch" || !event.isPrimary || busy()) return;
     pointer = { id: event.pointerId, handle, card: handle.closest(".task"),
                 startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY };
@@ -106,7 +106,7 @@
     const margin = 70;
     const speed = pointer.y < margin ? -12 : pointer.y > innerHeight - margin ? 12 : 0;
     if (speed) window.scrollBy(0, speed);
-    highlight(document.elementFromPoint(pointer.x, pointer.y)?.closest(".matrix-quadrant"));
+    highlight(document.elementFromPoint(pointer.x, pointer.y)?.closest(".board-column"));
     frame = requestAnimationFrame(followPointer);
   }
   document.addEventListener("pointermove", event => {
@@ -129,11 +129,11 @@
   document.addEventListener("pointerup", event => {
     if (!pointer || pointer.id !== event.pointerId) return;
     const { card, active, handle } = pointer;
-    const quadrant = document.elementFromPoint(event.clientX, event.clientY)?.closest(".matrix-quadrant");
+    const column = document.elementFromPoint(event.clientX, event.clientY)?.closest(".board-column");
     event.preventDefault();
     suppressClickUntil = Date.now() + 400;
     cleanup();
-    if (active) move(card, quadrant);
+    if (active) move(card, column);
     else {
       // Some mobile browsers suppress the click following a previous drag.
       // Toggle explicitly and suppress a possible compatibility click.
@@ -148,7 +148,7 @@
     if (pointer?.id === event.pointerId) cleanup();
   });
   document.addEventListener("click", event => {
-    if (Date.now() < suppressClickUntil && event.target.closest(".matrix-grid .matrix-drag-handle, .matrix-grid .task-link")) {
+    if (Date.now() < suppressClickUntil && event.target.closest(".task-board .board-drag-handle, .task-board .task-link")) {
       event.preventDefault();
       event.stopPropagation();
     }

@@ -1,0 +1,33 @@
+<div class="quick-add-row">
+  <form class="quick-add" method="post" data-today="{{ quick_dates.today|date:'Y-m-d' }}" data-tomorrow="{{ quick_dates.tomorrow|date:'Y-m-d' }}" data-next-week="{{ next_week|date:'Y-m-d' }}">
+    {% csrf_token %}
+    {% if column %}<input type="hidden" name="column" value="{{ column.key }}">{% endif %}
+    <div class="quick-fields">
+      <button class="composer-submit" aria-label="Add task{% if column %} to {{ column.title }}{% endif %}"><svg aria-hidden="true"><use href="#icon-plus"/></svg></button>
+      <label class="sr-only" for="{{ quick_form.title.id_for_label }}">New task{% if column %} in {{ column.title }}{% endif %}</label>
+      <input id="{{ quick_form.title.id_for_label }}" name="title" placeholder="Add a task…" maxlength="200" required value="{{ quick_form.title.value|default_if_none:'' }}"{% if quick_form.title.errors %} aria-invalid="true"{% endif %}>
+      <input type="hidden" name="action" value="add">
+      {{ quick_form.due }}
+    </div>
+    <div class="suggestion-row" hidden>
+      <button type="button" class="date-suggestion"><span></span> <span aria-hidden="true">×</span></button>
+    </div>
+    {{ quick_form.errors }}
+  </form>
+  {% if task_templates %}
+    <details class="quick-task-templates" data-dismiss-outside>
+      <summary class="icon-button" aria-label="Use a task template{% if column %} in {{ column.title }}{% endif %}" title="Task templates"><svg><use href="#icon-list"/></svg></summary>
+      <div class="menu-panel task-template-options">
+        {% for preset in task_templates %}
+          <form method="post">
+            {% csrf_token %}
+            {% if column %}<input type="hidden" name="column" value="{{ column.key }}">{% endif %}
+            <input type="hidden" name="action" value="add-task-template">
+            <input type="hidden" name="task_template" value="{{ preset.pk }}">
+            <button type="submit" class="folder-option">{{ preset.name }}</button>
+          </form>
+        {% endfor %}
+      </div>
+    </details>
+  {% endif %}
+</div>

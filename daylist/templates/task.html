@@ -1,4 +1,4 @@
-<li data-task-id="{{ task.pk }}" {% if matrix or can_reorder %}draggable="true"{% endif %} {% if can_reorder %}tabindex="0" aria-keyshortcuts="ArrowUp ArrowDown" title="Drag to reorder. On touch, press and hold. Use Up and Down keys when focused."{% endif %} class="task{% if task.done %} done{% endif %}{% if task.pk == selected.pk %} selected{% endif %}">
+<li data-task-id="{{ task.pk }}" {% if matrix or kanban or can_reorder %}draggable="true"{% endif %} {% if can_reorder %}tabindex="0" aria-keyshortcuts="ArrowUp ArrowDown" title="Drag to reorder. On touch, press and hold. Use Up and Down keys when focused."{% endif %} class="task{% if task.done %} done{% endif %}{% if task.pk == selected.pk %} selected{% endif %}">
 
   <form method="post">
     {% csrf_token %}
@@ -17,16 +17,16 @@
     </span>
   </a>
   {% include "schedule.html" with show_icon=False %}
-  {% if matrix %}
-    <details class="matrix-move" data-dismiss-outside>
-      <summary class="icon-button matrix-drag-handle" aria-label="Move {{ task.title }} between quadrants" title="Drag to move, or click for options"><svg aria-hidden="true"><use href="#icon-grip"/></svg></summary>
-      <form class="menu-panel matrix-placement-form" method="post">
+  {% if matrix or kanban %}
+    <details class="board-move" data-dismiss-outside>
+      <summary class="icon-button board-drag-handle" aria-label="Move {{ task.title }}" title="Drag to move, or click for options"><svg aria-hidden="true"><use href="#icon-grip"/></svg></summary>
+      <form class="menu-panel board-placement-form" method="post">
         {% csrf_token %}
         <input type="hidden" name="task_id" value="{{ task.pk }}">
-        <input type="hidden" name="action" value="set-matrix">
-        <label class="sr-only" for="card-quadrant-{{ task.pk }}">Matrix placement for {{ task.title }}</label>
-        <select name="matrix_quadrant" id="card-quadrant-{{ task.pk }}">
-          {% for value, label in matrix_choices %}<option value="{{ value }}" {% if task.matrix_quadrant == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        <input type="hidden" name="action" value="{% if matrix %}set-matrix{% else %}set-kanban{% endif %}">
+        <label class="sr-only" for="card-destination-{{ task.pk }}">{% if matrix %}Matrix placement{% else %}Column{% endif %} for {{ task.title }}</label>
+        <select name="{% if matrix %}matrix_quadrant{% else %}kanban_status{% endif %}" id="card-destination-{{ task.pk }}">
+          {% for value, label in board_choices %}<option value="{{ value }}" {% if matrix and task.matrix_quadrant == value or kanban and task.kanban_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
         <button class="primary" type="submit">Move</button>
       </form>

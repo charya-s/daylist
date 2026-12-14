@@ -4,6 +4,10 @@ from django.core.validators import MinValueValidator, MaxValueValidator
 
 
 class TaskList(models.Model):
+    class Layout(models.TextChoices):
+        LIST = "list", "To-do list"
+        KANBAN = "kanban", "Kanban board"
+
     class Color(models.TextChoices):
         DEFAULT = "default", "Default"
         RED = "red", "Red"
@@ -17,6 +21,7 @@ class TaskList(models.Model):
     name = models.CharField(max_length=80)
     deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
     color = models.CharField(max_length=7, choices=Color.choices, default=Color.DEFAULT)
+    layout = models.CharField(max_length=6, choices=Layout.choices, default=Layout.LIST)
 
     class Meta:
         ordering = ["name", "pk"]
@@ -29,6 +34,11 @@ class TaskList(models.Model):
 
 
 class Task(models.Model):
+    class KanbanStatus(models.TextChoices):
+        TODO = "todo", "To-do"
+        DOING = "doing", "Doing"
+        DONE = "done", "Done"
+
     class MatrixQuadrant(models.TextChoices):
         AUTO = "", "Automatic (flag and due date)"
         DO = "do", "Important & Urgent"
@@ -48,6 +58,7 @@ class Task(models.Model):
     deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
     due = models.DateField(null=True, blank=True, db_index=True)
     done = models.BooleanField(default=False)
+    in_progress = models.BooleanField(default=False)
     task_list = models.ForeignKey(TaskList, on_delete=models.SET_NULL, null=True,
                                   blank=True, related_name="tasks")
     restore_folder = models.ForeignKey(TaskList, on_delete=models.SET_NULL, null=True, blank=True, related_name="restorable_tasks")
@@ -63,6 +74,11 @@ class Task(models.Model):
     next_occurrence = models.OneToOneField("self", on_delete=models.SET_NULL, null=True,
                                           blank=True, related_name="previous_occurrence")
 
+    @property
+    def kanban_status(self):
+        if self.done:
+            return self.KanbanStatus.DONE
+        return self.KanbanStatus.DOING if self.in_progress else self.KanbanStatus.TODO
 
     @property
     def repeat_label(self):
@@ -112,3 +128,12 @@ class MatrixHeading(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["owner", "quadrant"], name="unique_matrix_heading")]
+
+
+class KanbanHeading(models.Model):
+    folder = models.ForeignKey(TaskList, on_delete=models.CASCADE, related_name="kanban_headings")
+    column = models.CharField(max_length=5, choices=Task.KanbanStatus.choices)
+    name = models.CharField(max_length=80)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["folder", "column"], name="unique_kanban_heading")]
